@@ -1,31 +1,31 @@
 package testing;
 
-import game.Canvas;
+import game.Direction;
 import game.GameObject;
 import java.awt.Component;
 import java.awt.Graphics;
 import java.awt.GraphicsEnvironment;
-import java.awt.Window;
 import java.awt.event.KeyEvent;
-import java.awt.event.KeyListener;
-import java.util.LinkedList;
+import java.util.ArrayList;
+import java.util.EnumMap;
 import java.util.List;
-import java.util.concurrent.CopyOnWriteArrayList;
-import java.util.concurrent.atomic.AtomicInteger;
+import java.util.Map;
 import javax.swing.Icon;
 import javax.swing.JPanel;
-import javax.swing.SwingUtilities;
 import org.junit.jupiter.api.Assumptions;
 
 /**
  * Helpers shared by the test classes: stub icons and game objects that do not
  * need any image files, plus small utilities for building key events and
- * creating a {@link Canvas}.
+ * components of a known size.
  */
 public final class TestSupport {
 
 	/** Width and height of every {@link StubIcon} used in the tests. */
 	public static final int ICON_SIZE = 50;
+
+	/** Every direction an object can move in (everything except NONE). */
+	public static final Direction[] ALL_DIRECTIONS = { Direction.UP, Direction.DOWN, Direction.LEFT, Direction.RIGHT };
 
 	/** Source component used for synthetic key events. */
 	private static final Component KEY_SOURCE = new JPanel();
@@ -40,9 +40,9 @@ public final class TestSupport {
 	public static class StubIcon implements Icon {
 		private final int width;
 		private final int height;
-		public final AtomicInteger paintCount = new AtomicInteger();
-		public volatile int lastX = Integer.MIN_VALUE;
-		public volatile int lastY = Integer.MIN_VALUE;
+		public int paintCount = 0;
+		public int lastX = Integer.MIN_VALUE;
+		public int lastY = Integer.MIN_VALUE;
 
 		public StubIcon(int width, int height) {
 			this.width = width;
@@ -53,7 +53,7 @@ public final class TestSupport {
 		public void paintIcon(Component c, Graphics g, int x, int y) {
 			lastX = x;
 			lastY = y;
-			paintCount.incrementAndGet();
+			paintCount++;
 		}
 
 		@Override
@@ -68,75 +68,84 @@ public final class TestSupport {
 	}
 
 	/**
-	 * A minimal {@link GameObject} with one stub image. It counts calls to
-	 * {@code move} and {@code setImage} and exposes the protected
-	 * {@code getBounceDirection} method.
+	 * A concrete {@link GameObject} with a distinct 50x50 stub icon for each of the
+	 * four directions. It behaves exactly like the real class; it just lets tests
+	 * choose the default and allowed directions and exposes the protected members.
 	 */
 	public static class StubGameObject extends GameObject {
-		public final AtomicInteger moveCalls = new AtomicInteger();
-		public final AtomicInteger setImageCalls = new AtomicInteger();
+		/** The stub icon used for each direction. */
+		public final Map<Direction, StubIcon> icons = new EnumMap<Direction, StubIcon>(Direction.class);
 
+		/** A stationary object that can be steered in every direction. */
 		public StubGameObject(int x, int y) {
-			super(x, y);
-			imageList = new LinkedList<Icon>();
-			imageList.add(new StubIcon(ICON_SIZE, ICON_SIZE));
+			this(x, y, Direction.NONE);
 		}
 
-		public StubGameObject(int x, int y, int direction) {
-			this(x, y);
-			setDirection(direction);
+		/** An object that can be steered in every direction. */
+		public StubGameObject(int x, int y, Direction defaultDirection) {
+			this(x, y, defaultDirection, ALL_DIRECTIONS);
 		}
 
-		@Override
-		public void move(Canvas c) {
-			moveCalls.incrementAndGet();
+		/** An object that can only be steered in the given directions. */
+		public StubGameObject(int x, int y, Direction defaultDirection, Direction[] allowed) {
+			super(x, y, defaultDirection, allowed);
+			for (Direction d : ALL_DIRECTIONS) {
+				StubIcon icon = new StubIcon(ICON_SIZE, ICON_SIZE);
+				icons.put(d, icon);
+				addImage(d, icon);
+			}
 		}
 
-		@Override
-		public void setImage() {
-			setImageCalls.incrementAndGet();
+		/** Exposes the protected {@code addImage} method. */
+		public void replaceImage(Direction d, Icon icon) {
+			addImage(d, icon);
 		}
 
-		/** Exposes the protected hook for testing. */
-		public int bounceDirection(int current) {
+		/** Exposes the protected bounce hook. */
+		public Direction bounceDirection(Direction current) {
 			return getBounceDirection(current);
 		}
 	}
 
-	/** A {@link StubGameObject} that also records the key events it receives. */
-	public static class StubKeyGameObject extends StubGameObject implements KeyListener {
-		public final List<Integer> pressed = new CopyOnWriteArrayList<Integer>();
-		public final List<Integer> released = new CopyOnWriteArrayList<Integer>();
+	/**
+	 * A {@link StubGameObject} for testing the canvas: it counts game loop calls
+	 * (without moving) and records the key events it receives.
+	 */
+	public static class RecordingGameObject extends StubGameObject {
+		public int moveCalls = 0;
+		public int setImageCalls = 0;
+		public final List<Integer> pressed = new ArrayList<Integer>();
+		public final List<Integer> released = new ArrayList<Integer>();
 
-		public StubKeyGameObject(int x, int y) {
+		public RecordingGameObject(int x, int y) {
 			super(x, y);
 		}
 
-		public StubKeyGameObject(int x, int y, int direction) {
-			super(x, y, direction);
+		public RecordingGameObject(int x, int y, Direction defaultDirection) {
+			super(x, y, defaultDirection);
 		}
 
 		@Override
-		public void keyTyped(KeyEvent e) {
+		public void move(Component bounds) {
+			moveCalls++;
+		}
+
+		@Override
+		public void setImage() {
+			setImageCalls++;
+			super.setImage();
 		}
 
 		@Override
 		public void keyPressed(KeyEvent e) {
 			pressed.add(e.getKeyCode());
+			super.keyPressed(e);
 		}
 
 		@Override
 		public void keyReleased(KeyEvent e) {
 			released.add(e.getKeyCode());
-		}
-	}
-
-	/**
-	 * Replaces every image in the list with a stub icon of size {@link #ICON_SIZE}.
-	 */
-	public static void replaceImages(List<Icon> images) {
-		for (int i = 0; i < images.size(); i++) {
-			images.set(i, new StubIcon(ICON_SIZE, ICON_SIZE));
+			super.keyReleased(e);
 		}
 	}
 
@@ -160,20 +169,9 @@ public final class TestSupport {
 	}
 
 	/**
-	 * Skips the current test when there is no display (Canvas opens a real window).
+	 * Skips the current test when there is no display (a real window is needed).
 	 */
 	public static void assumeDisplay() {
-		Assumptions.assumeFalse(GraphicsEnvironment.isHeadless(),
-				"Canvas opens a JFrame, so this test needs a display");
-	}
-
-	/** Closes the window that holds the canvas, if any. */
-	public static void closeCanvas(Canvas canvas) {
-		if (canvas != null) {
-			Window w = SwingUtilities.getWindowAncestor(canvas);
-			if (w != null) {
-				w.dispose();
-			}
-		}
+		Assumptions.assumeFalse(GraphicsEnvironment.isHeadless(), "this test opens a real window");
 	}
 }

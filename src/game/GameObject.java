@@ -2,21 +2,30 @@ package game;
 
 import java.awt.Component;
 import java.awt.Graphics;
+import java.awt.event.KeyEvent;
+import java.awt.event.KeyListener;
+import java.util.ArrayList;
+import java.util.EnumMap;
+import java.util.EnumSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import javax.swing.Icon;
 
 /**
  * Base class for everything that appears on the {@link Canvas}.
  * <p>
- * A game object has an x/y location, a velocity, a direction (one of the
- * constants in {@link Direction}) and a list of images, one of which is shown
- * at a time. Subclasses decide how they move ({@link #move(Canvas)}) and which
- * image to show ({@link #setImage()}).
+ * A game object has a location, a velocity, a {@link Direction}, one image per
+ * direction, and a set of directions the player may steer it in. All of the
+ * movement, image selection and arrow-key handling lives here, so a concrete
+ * type only has to say <em>which</em> directions it allows, which image goes
+ * with each direction, and where it starts (see {@link Type_A_GameObject}).
  * <p>
- * Note: in this project {@link Direction#LEFT} moves an object toward +x (right
- * on screen) and {@link Direction#RIGHT} moves it toward -x (left on screen).
+ * Arrow keys are tracked while held: if two arrows are held and the newer one
+ * is released, the object goes back to the older one; it stops only when no
+ * allowed arrow is held any more.
  */
-public abstract class GameObject {
+public abstract class GameObject implements KeyListener {
 
 	/** Objects turn around when they get this many pixels from an edge. */
 	public static final int BORDER_MARGIN = 50;
@@ -30,46 +39,84 @@ public abstract class GameObject {
 	/** Number of pixels the object moves per timer tick. */
 	private int velocity;
 
-	/** Current direction, one of the {@link Direction} constants. */
-	private int direction;
+	/** The direction the object is currently moving in. */
+	private Direction direction;
 
-	/** Direction the object moves in when the player is not controlling it. */
-	private int defaultDirection;
+	/** The direction the object moves in when the player is not controlling it. */
+	private final Direction defaultDirection;
 
-	/** The images this object can display. */
-	protected List<Icon> imageList;
+	/** The directions the player is allowed to steer this object in. */
+	private final Set<Direction> allowedDirections = EnumSet.noneOf(Direction.class);
 
-	/** Index into {@link #imageList} of the image currently displayed. */
-	protected int currentImage;
+	/** The image shown for each direction. */
+	private final Map<Direction, Icon> images = new EnumMap<Direction, Icon>(Direction.class);
+
+	/** Allowed arrow keys that are currently held down, oldest first. */
+	private final List<Direction> heldKeys = new ArrayList<Direction>();
+
+	/** The image currently displayed. */
+	private Icon currentImage;
 
 	/**
-	 * Creates a stationary game object.
+	 * Creates a stationary game object (velocity 0).
 	 *
-	 * @param x initial horizontal position
-	 * @param y initial vertical position
+	 * @param x                 initial horizontal position
+	 * @param y                 initial vertical position
+	 * @param defaultDirection  the starting direction, which is also the direction
+	 *                          the object returns to when the player stops
+	 *                          controlling it
+	 * @param allowedDirections the directions the player can steer it in
 	 */
-	public GameObject(int x, int y) {
+	protected GameObject(int x, int y, Direction defaultDirection, Direction... allowedDirections) {
 		this.x = x;
 		this.y = y;
-		velocity = 0;
-		currentImage = 0;
+		this.velocity = 0;
+		this.direction = defaultDirection;
+		this.defaultDirection = defaultDirection;
+		for (Direction d : allowedDirections) {
+			this.allowedDirections.add(d);
+		}
+	}
+
+	// ---------- images ----------
+
+	/**
+	 * Sets the image shown while moving in the given direction. The first image
+	 * added is shown until {@link #setImage()} picks another. Replacing the image
+	 * that is currently displayed updates the display as well.
+	 *
+	 * @param direction the direction the image belongs to
+	 * @param icon      the image
+	 */
+	protected final void addImage(Direction direction, Icon icon) {
+		Icon replaced = images.put(direction, icon);
+		if (currentImage == null || currentImage == replaced) {
+			currentImage = icon;
+		}
 	}
 
 	/**
-	 * Remembers the current direction as this object's default behavior.
-	 * {@link Canvas#addGameObject(GameObject)} calls this so that the direction set
-	 * in the constructor becomes the default.
+	 * @param direction a direction
+	 * @return the image used for that direction, or {@code null} if there is none
 	 */
-	public void rememberDefaultDirection() {
-		defaultDirection = direction;
+	public Icon getImage(Direction direction) {
+		return images.get(direction);
+	}
+
+	/** @return the image currently being displayed */
+	public Icon getCurrentImage() {
+		return currentImage;
 	}
 
 	/**
-	 * Puts the object back to its default direction. Called when the player
-	 * switches control to a different object.
+	 * Selects the image for the current direction. If the object is stopped (or has
+	 * no image for the direction) the previous image stays.
 	 */
-	public void resetToDefaultDirection() {
-		direction = defaultDirection;
+	public void setImage() {
+		Icon icon = images.get(direction);
+		if (icon != null) {
+			currentImage = icon;
+		}
 	}
 
 	/**
@@ -79,7 +126,39 @@ public abstract class GameObject {
 	 * @param g the graphics context to draw with
 	 */
 	public void draw(Component c, Graphics g) {
-		imageList.get(currentImage).paintIcon(c, g, x, y);
+		currentImage.paintIcon(c, g, x, y);
+	}
+
+	// ---------- movement ----------
+
+	/**
+	 * Moves the object one step in its current direction. The object is stopped at
+	 * the edge of the given component rather than leaving it.
+	 *
+	 * @param bounds the component whose size defines the playing area
+	 */
+	public void move(Component bounds) {
+		int width = currentImage == null ? 0 : currentImage.getIconWidth();
+		int height = currentImage == null ? 0 : currentImage.getIconHeight();
+
+		if (direction.getDx() != 0) {
+			x += direction.getDx() * velocity;
+			if (x + width > bounds.getWidth()) {
+				x = bounds.getWidth() - width;
+			}
+			if (x < 0) {
+				x = 0;
+			}
+		}
+		if (direction.getDy() != 0) {
+			y += direction.getDy() * velocity;
+			if (y + height > bounds.getHeight()) {
+				y = bounds.getHeight() - height;
+			}
+			if (y < 0) {
+				y = 0;
+			}
+		}
 	}
 
 	/**
@@ -87,28 +166,27 @@ public abstract class GameObject {
 	 * edge <em>and</em> is heading toward that edge. Only reacting when heading
 	 * toward the edge stops the object from flip-flopping every tick while it is
 	 * still inside the margin. The new direction comes from
-	 * {@link #getBounceDirection(int)}.
+	 * {@link #getBounceDirection(Direction)}.
 	 *
 	 * @param c the component whose size defines the borders
 	 */
 	public void bounceOffBorder(Component c) {
-		Icon icon = getCurrentImage();
-		int width = icon.getIconWidth();
-		int height = icon.getIconHeight();
+		int width = currentImage == null ? 0 : currentImage.getIconWidth();
+		int height = currentImage == null ? 0 : currentImage.getIconHeight();
 		boolean nearEdge = false;
 
 		switch (direction) {
-		case Direction.UP: // moves toward y = 0
+		case UP:
 			nearEdge = y < BORDER_MARGIN;
 			break;
-		case Direction.DOWN: // moves toward the bottom edge
+		case DOWN:
 			nearEdge = y + height > c.getHeight() - BORDER_MARGIN;
 			break;
-		case Direction.LEFT: // moves toward the right edge (+x)
-			nearEdge = x + width > c.getWidth() - BORDER_MARGIN;
-			break;
-		case Direction.RIGHT: // moves toward the left edge (-x)
+		case LEFT:
 			nearEdge = x < BORDER_MARGIN;
+			break;
+		case RIGHT:
+			nearEdge = x + width > c.getWidth() - BORDER_MARGIN;
 			break;
 		default:
 			break;
@@ -127,22 +205,93 @@ public abstract class GameObject {
 	 * @param current the direction the object was heading in
 	 * @return the direction the object should now head in
 	 */
-	protected int getBounceDirection(int current) {
-		switch (current) {
-		case Direction.UP:
-			return Direction.DOWN;
-		case Direction.DOWN:
-			return Direction.UP;
-		case Direction.LEFT:
-			return Direction.RIGHT;
-		case Direction.RIGHT:
-			return Direction.LEFT;
-		default:
-			return current;
-		}
+	protected Direction getBounceDirection(Direction current) {
+		return current.opposite();
 	}
 
-	// SETTERS AND GETTERS
+	// ---------- direction control ----------
+
+	/**
+	 * Puts the object back to its default direction and forgets any held arrow
+	 * keys. Called when the player switches control to another object.
+	 */
+	public void resetToDefaultDirection() {
+		direction = defaultDirection;
+		heldKeys.clear();
+	}
+
+	/**
+	 * Stops the object and forgets any held arrow keys. Called when the player
+	 * takes control of the object.
+	 */
+	public void stop() {
+		direction = Direction.NONE;
+		heldKeys.clear();
+	}
+
+	/**
+	 * @param d a direction
+	 * @return true if the player may steer this object in that direction
+	 */
+	public boolean isAllowed(Direction d) {
+		return allowedDirections.contains(d);
+	}
+
+	/**
+	 * @return the direction this object moves in when the player is not controlling
+	 *         it
+	 */
+	public Direction getDefaultDirection() {
+		return defaultDirection;
+	}
+
+	// ---------- keyboard ----------
+
+	/**
+	 * Not used.
+	 *
+	 * @param e the key event
+	 */
+	@Override
+	public void keyTyped(KeyEvent e) {
+	}
+
+	/**
+	 * Starts moving in the direction of an allowed arrow key. Other keys, and
+	 * arrows this object may not use, are ignored. Auto-repeat of a held key is
+	 * harmless.
+	 *
+	 * @param e the key event
+	 */
+	@Override
+	public void keyPressed(KeyEvent e) {
+		Direction pressed = Direction.fromKeyCode(e.getKeyCode());
+		if (pressed == null || !isAllowed(pressed)) {
+			return;
+		}
+		heldKeys.remove(pressed);
+		heldKeys.add(pressed);
+		direction = pressed;
+	}
+
+	/**
+	 * Handles an arrow key being released. If another allowed arrow is still held
+	 * the object heads that way (the most recently pressed one); otherwise it
+	 * stops. Releases of keys that were never pressed on this object, and of
+	 * non-arrow keys, are ignored.
+	 *
+	 * @param e the key event
+	 */
+	@Override
+	public void keyReleased(KeyEvent e) {
+		Direction released = Direction.fromKeyCode(e.getKeyCode());
+		if (released == null || !heldKeys.remove(released)) {
+			return;
+		}
+		direction = heldKeys.isEmpty() ? Direction.NONE : heldKeys.get(heldKeys.size() - 1);
+	}
+
+	// ---------- setters and getters ----------
 
 	/** @return the horizontal position */
 	public int getX() {
@@ -174,34 +323,18 @@ public abstract class GameObject {
 		return velocity;
 	}
 
-	/** @return the current direction, one of the {@link Direction} constants */
-	public int getDirection() {
+	/** @return the direction the object is currently moving in */
+	public Direction getDirection() {
 		return direction;
 	}
 
 	/**
-	 * @param direction the new direction, one of the {@link Direction} constants
+	 * Sets the current direction directly. This is not limited to the allowed
+	 * directions; only keyboard input is.
+	 *
+	 * @param direction the new direction
 	 */
-	public void setDirection(int direction) {
+	public void setDirection(Direction direction) {
 		this.direction = direction;
 	}
-
-	/** @return the image currently being displayed */
-	public Icon getCurrentImage() {
-		return imageList.get(currentImage);
-	}
-
-	/**
-	 * Moves the object one step according to its direction and velocity, keeping it
-	 * inside the canvas.
-	 *
-	 * @param c the canvas the object lives on
-	 */
-	public abstract void move(Canvas c);
-
-	/**
-	 * Selects which image to display based on the current direction.
-	 */
-	public abstract void setImage();
-
 }

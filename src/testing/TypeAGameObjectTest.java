@@ -1,20 +1,22 @@
 package testing;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import game.Canvas;
 import game.Direction;
 import game.Type_A_GameObject;
 import java.awt.event.KeyEvent;
-import javax.swing.Icon;
-import org.junit.jupiter.api.AfterEach;
+import javax.swing.JPanel;
 import org.junit.jupiter.api.Test;
+import testing.TestSupport.StubIcon;
 
 /**
- * Tests for {@link Type_A_GameObject}: moves only up and down, starts moving
- * down. Tests that call {@code move} need a real {@link Canvas}, so they are
- * skipped on machines without a display.
+ * Tests for {@link Type_A_GameObject}: steered up and down only, starts moving
+ * down.
  */
 class TypeAGameObjectTest {
 
@@ -22,132 +24,79 @@ class TypeAGameObjectTest {
 	private static class TestA extends Type_A_GameObject {
 		TestA(int x, int y) {
 			super(x, y);
-			TestSupport.replaceImages(imageList);
-		}
-
-		Icon image(int index) {
-			return imageList.get(index);
-		}
-
-		int imageCount() {
-			return imageList.size();
+			addImage(Direction.UP, new StubIcon(TestSupport.ICON_SIZE, TestSupport.ICON_SIZE));
+			addImage(Direction.DOWN, new StubIcon(TestSupport.ICON_SIZE, TestSupport.ICON_SIZE));
 		}
 	}
 
-	private Canvas canvas;
-
-	private Canvas canvas() {
-		TestSupport.assumeDisplay();
-		canvas = new Canvas();
-		return canvas;
-	}
-
-	@AfterEach
-	void tearDown() {
-		TestSupport.closeCanvas(canvas);
-	}
-
-	// ---------- construction ----------
+	private final JPanel panel = TestSupport.panel(800, 800);
 
 	@Test
-	void startsMovingDownWithUpAndDownImages() {
+	void startsMovingDown() {
 		TestA a = new TestA(100, 100);
 		assertEquals(Direction.DOWN, a.getDirection());
-		assertEquals(2, a.imageCount());
+		assertEquals(Direction.DOWN, a.getDefaultDirection());
 		assertEquals(100, a.getX());
 		assertEquals(100, a.getY());
 	}
 
-	// ---------- move ----------
+	@Test
+	void canOnlyBeSteeredUpAndDown() {
+		TestA a = new TestA(0, 0);
+		assertTrue(a.isAllowed(Direction.UP));
+		assertTrue(a.isAllowed(Direction.DOWN));
+		assertFalse(a.isAllowed(Direction.LEFT));
+		assertFalse(a.isAllowed(Direction.RIGHT));
+	}
 
 	@Test
-	void movingDownIncreasesYByTheVelocity() {
-		Canvas c = canvas();
+	void hasAnImageForUpAndDownOnly() {
+		TestA a = new TestA(0, 0);
+		assertNotNull(a.getImage(Direction.UP));
+		assertNotNull(a.getImage(Direction.DOWN));
+		assertNull(a.getImage(Direction.LEFT));
+		assertNull(a.getImage(Direction.RIGHT));
+	}
+
+	@Test
+	void movesDownAndUpByTheVelocity() {
 		TestA a = new TestA(100, 100);
 		a.setVelocity(10);
-		a.setDirection(Direction.DOWN);
-		a.move(c);
+		a.move(panel);
 		assertEquals(110, a.getY());
+		a.setDirection(Direction.UP);
+		a.move(panel);
+		assertEquals(100, a.getY());
 		assertEquals(100, a.getX());
 	}
 
 	@Test
-	void movingUpDecreasesYByTheVelocity() {
-		Canvas c = canvas();
-		TestA a = new TestA(100, 100);
-		a.setVelocity(10);
-		a.setDirection(Direction.UP);
-		a.move(c);
-		assertEquals(90, a.getY());
+	void cannotLeaveTheTopOrBottomOfTheCanvas() {
+		TestA top = new TestA(100, 5);
+		top.setVelocity(10);
+		top.setDirection(Direction.UP);
+		top.move(panel);
+		assertEquals(0, top.getY());
+
+		TestA bottom = new TestA(100, 745);
+		bottom.setVelocity(10);
+		bottom.move(panel);
+		assertEquals(750, bottom.getY());
 	}
 
 	@Test
-	void cannotMoveAboveTheTopOfTheCanvas() {
-		Canvas c = canvas();
-		TestA a = new TestA(100, 5);
-		a.setVelocity(10);
-		a.setDirection(Direction.UP);
-		a.move(c);
-		assertEquals(0, a.getY());
-	}
-
-	@Test
-	void cannotMoveBelowTheBottomOfTheCanvas() {
-		Canvas c = canvas();
-		int height = c.getHeight();
-		TestA a = new TestA(100, height - 55);
-		a.setVelocity(20);
-		a.setDirection(Direction.DOWN);
-		a.move(c);
-		assertEquals(height - TestSupport.ICON_SIZE, a.getY());
-	}
-
-	@Test
-	void horizontalAndNoneDirectionsDoNotMoveTheObject() {
-		Canvas c = canvas();
-		TestA a = new TestA(100, 100);
-		a.setVelocity(10);
-		int[] directions = { Direction.NONE, Direction.LEFT, Direction.RIGHT };
-		for (int d : directions) {
-			a.setDirection(d);
-			a.move(c);
-			assertEquals(100, a.getX());
-			assertEquals(100, a.getY());
-		}
-	}
-
-	// ---------- setImage ----------
-
-	@Test
-	void setImageShowsTheUpImageWhenMovingUp() {
+	void setImageMatchesTheDirection() {
 		TestA a = new TestA(0, 0);
 		a.setDirection(Direction.UP);
 		a.setImage();
-		assertSame(a.image(0), a.getCurrentImage());
-	}
-
-	@Test
-	void setImageShowsTheDownImageWhenMovingDown() {
-		TestA a = new TestA(0, 0);
+		assertSame(a.getImage(Direction.UP), a.getCurrentImage());
 		a.setDirection(Direction.DOWN);
 		a.setImage();
-		assertSame(a.image(1), a.getCurrentImage());
+		assertSame(a.getImage(Direction.DOWN), a.getCurrentImage());
 	}
 
 	@Test
-	void setImageKeepsTheCurrentImageWhenStopped() {
-		TestA a = new TestA(0, 0);
-		a.setDirection(Direction.DOWN);
-		a.setImage();
-		a.setDirection(Direction.NONE);
-		a.setImage();
-		assertSame(a.image(1), a.getCurrentImage());
-	}
-
-	// ---------- keys ----------
-
-	@Test
-	void upAndDownArrowsSetTheDirection() {
+	void upAndDownArrowsSteerIt() {
 		TestA a = new TestA(0, 0);
 		a.keyPressed(TestSupport.pressed(KeyEvent.VK_UP));
 		assertEquals(Direction.UP, a.getDirection());
@@ -164,33 +113,29 @@ class TypeAGameObjectTest {
 	}
 
 	@Test
-	void releasingAnArrowKeyStopsTheObject() {
+	void releasingTheHeldArrowStopsIt() {
 		TestA a = new TestA(0, 0);
+		a.keyPressed(TestSupport.pressed(KeyEvent.VK_UP));
 		a.keyReleased(TestSupport.released(KeyEvent.VK_UP));
 		assertEquals(Direction.NONE, a.getDirection());
 	}
 
 	@Test
-	void releasingTabDoesNotStopTheObject() {
+	void releasingTabDoesNotStopIt() {
 		TestA a = new TestA(0, 0);
 		a.keyReleased(TestSupport.released(KeyEvent.VK_TAB));
 		assertEquals(Direction.DOWN, a.getDirection());
 	}
 
 	@Test
-	void keyTypedDoesNothing() {
-		TestA a = new TestA(0, 0);
-		a.keyTyped(TestSupport.pressed(KeyEvent.VK_UP));
-		assertEquals(Direction.DOWN, a.getDirection());
-	}
+	void reversesAtTheTopAndBottomBorders() {
+		TestA nearBottom = new TestA(100, 701);
+		nearBottom.bounceOffBorder(panel);
+		assertEquals(Direction.UP, nearBottom.getDirection());
 
-	// ---------- border behavior (default: reverse) ----------
-
-	@Test
-	void reversesWhenItNearsTheBottomBorder() {
-		TestA a = new TestA(100, 701);
-		a.setDirection(Direction.DOWN);
-		a.bounceOffBorder(TestSupport.panel(800, 800));
-		assertEquals(Direction.UP, a.getDirection());
+		TestA nearTop = new TestA(100, 49);
+		nearTop.setDirection(Direction.UP);
+		nearTop.bounceOffBorder(panel);
+		assertEquals(Direction.DOWN, nearTop.getDirection());
 	}
 }
